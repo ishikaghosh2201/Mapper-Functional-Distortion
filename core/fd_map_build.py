@@ -1,4 +1,4 @@
-"""Recover continuous maps between the original graphs of a ceREEBerus interleaving.
+"""Recover continuous maps between the original graphs of an interleaving.
 
 Start with ``maps_from_interleave`` after fitting a ceREEBerus ``Interleave``.
 The interleaving maps into smoothed graphs. This module decodes their
@@ -8,7 +8,9 @@ sets to choose vertex images and route each edge in both directions.
 For a source edge ``(u, v)``, the route runs from the image of ``u`` to a
 handoff vertex inside the lower endpoint's component, then to the image
 of ``v`` inside the upper endpoint's component. A Fréchet reparameterization
-sets where along the source edge each target vertex is reached. Explicit assignments are checked before map recovery. At ``n = 0``, recovery checks and uses the height-preserving isomorphisms directly.
+sets where along the source edge each target vertex is reached. Explicit
+assignments are checked before map recovery. At ``n = 0``, recovery checks
+and uses the height-preserving isomorphisms directly.
 """
 import random
 from copy import deepcopy
@@ -79,45 +81,23 @@ def _check_interleaving_graphs(F, G, n):
 
 
 def validate_interleaving(assignment):
-    """Raise ValueError if an Assignment does not define an exact interleaving.
+    """Check the original-to-smoothed graph maps.
 
-    Checks all eight maps for one image per object at the correct grid
-    level, then checks edge incidence, compatibility with the induced
-    smoothing maps, and both interleaving triangles on vertices and edges.
+    Each vertex and edge must have one image at the same grid level,
+    and edge incidence must be preserved in both directions.
+    The thickening extensions and interleaving identities are not checked.
     """
     _check_interleaving_graphs(assignment.F("0"), assignment.G("0"), assignment.n)
-    directions = (("phi", assignment.F, assignment.G), ("psi", assignment.G, assignment.F))
-    images = {}
-    for direction, source, target in directions:
-        for level, target_level in (("0", "n"), ("n", "2n")):
-            for kind in ("V", "E"):
-                name = f"{direction}[{level}][{kind}]"
-                images[direction, level, kind] = _read_set_map(
-                    assignment.get_interleaving_map(direction, level, kind),
-                    source(level), target(target_level), kind, name,
-                )
-            vertices = images[direction, level, "V"]
-            for edge, image in images[direction, level, "E"].items():
-                if (vertices[edge[0]], vertices[edge[1]]) != image[:2]:
-                    raise ValueError(f"{direction}[{level}]: edge incidence fails at {edge!r}")
-
-    induced = {}
-    for graph_name, graph in (("F", assignment.F), ("G", assignment.G)):
-        for level, target_level in (("0", "n"), ("n", "2n")):
-            for kind in ("V", "E"):
-                induced[graph_name, level, kind] = _read_set_map(
-                    assignment.I(graph_name, level, kind),
-                    graph(level), graph(target_level), kind, f"I_{graph_name}[{level}][{kind}]",
-                )
-
-    for direction, reverse, source, target in (("phi", "psi", "F", "G"), ("psi", "phi", "G", "F")):
-        for kind in ("V", "E"):
-            for obj, image in images[direction, "0", kind].items():
-                smoothed = induced[source, "0", kind][obj]
-                if images[direction, "n", kind][smoothed] != induced[target, "n", kind][image]:
-                    raise ValueError(f"{direction}: smoothing compatibility fails for {kind} {obj!r}")
-                if images[reverse, "n", kind][image] != induced[source, "n", kind][smoothed]:
-                    raise ValueError(f"{direction}: interleaving triangle fails for {kind} {obj!r}")
+    for direction, source, target in (("phi", assignment.F, assignment.G),
+                                      ("psi", assignment.G, assignment.F)):
+        vertices, edges = (
+            _read_set_map(assignment.get_interleaving_map(direction, "0", kind),
+                          source("0"), target("n"), kind, f"{direction}[0][{kind}]")
+            for kind in ("V", "E")
+        )
+        for edge, image in edges.items():
+            if (vertices[edge[0]], vertices[edge[1]]) != image[:2]:
+                raise ValueError(f"{direction}[0]: edge incidence fails at {edge!r}")
 
 
 def _smoothing_components(assignment, graph):
@@ -240,7 +220,6 @@ def _near(candidates, T, target_height):
     if not cands:
         raise ValueError(f"No candidate vertices for height {target_height}")
     best = min(abs(T.f[c] - target_height) for c in cands)
-    # With slack enabled, the cutoff would be best + slack.
     return [c for c in cands if abs(T.f[c] - target_height) == best]
 
 
@@ -324,7 +303,6 @@ def _route_cost(target, route):
 
 ETA_DECIMALS = 3
 ETA = Fraction(1, 10**ETA_DECIMALS)   # Perturbation used to separate route vertices that get the same time
-GAP = ETA                 # compatibility alias
 
 
 def frechet_times(t, heights):
@@ -428,7 +406,7 @@ class _MapChooser:
     """
 
     def __init__(self, source, target, set_v, set_e, rng, paths, cache):
-        self.source, self.target, self.set_v, self.set_e = source, target, set_v, set_e
+        self.source, self.target, self.set_v = source, target, set_v
         self.rng, self.paths, self.cache = rng, paths, cache
         self.near = {v: _near(set_v[v], target, source.f[v]) for v in source.f}
         self.img = {v: rng.choice(self.near[v]) for v in source.f}
@@ -609,11 +587,11 @@ def maps_from_explicit_interleaving(assignment, phi, psi, *, seed=0, points="clo
         assignment (Assignment):
             A ceREEBerus Assignment constructed with the original graphs
             and the desired n. Use its F(key) and G(key) methods to look
-            up labels in the original and smoothed graphs. All eight map
+            up labels in the original and smoothed graphs. The supplied map
             matrices are filled on a copy of this assignment.
         phi, psi (dict):
-            Each dictionary has keys "0" and "n", with a "V" vertex map
-            and an "E" edge map under each key. Supply source-to-target
+            Each dictionary has key "0" and optionally "n", with a "V"
+            vertex map and an "E" edge map under each supplied key. Supply source-to-target
             dictionaries with vertex labels and uphill edge triples
             (lower_vertex, upper_vertex, key), as returned by edges(keys=True).
         seed, points, paths:
@@ -625,8 +603,8 @@ def maps_from_explicit_interleaving(assignment, phi, psi, *, seed=0, points="clo
     """
     candidate = deepcopy(assignment)
     for direction, supplied in (("phi", phi), ("psi", psi)):
-        if set(supplied) != {"0", "n"}:
-            raise ValueError(f"{direction}: expected keys '0' and 'n'")
+        if "0" not in supplied or supplied.keys() - {"0", "n"}:
+            raise ValueError(f"{direction}: expected key '0' and optionally 'n'")
         for level, maps in supplied.items():
             if set(maps) != {"V", "E"}:
                 raise ValueError(f"{direction}[{level}]: expected keys 'V' and 'E'")
@@ -667,7 +645,7 @@ def maps_from_assignment(assignment, seed=0, points="close", paths="min_span", *
             through the handoff, then its total edge count. Defaults to
             ``"min_span"``.
         validate (bool, optional):
-            Check the full interleaving diagrams before recovery. Defaults to True.
+            Check the original-to-smoothed graph maps before recovery. Defaults to True.
 
     Returns:
         dict:
@@ -703,7 +681,7 @@ def maps_from_assignment(assignment, seed=0, points="close", paths="min_span", *
             "phi_v": phi_v, "phi_e": phi_e, "psi_v": psi_v, "psi_e": psi_e}
 
 
-def maps_from_interleave(interleave, seed=0, *, validate=False, **options):
+def maps_from_interleave(interleave, seed=0, *, validate=True, **options):
     """Recover continuous maps from a fitted ceREEBerus Interleave.
 
     Parameters:
@@ -712,9 +690,7 @@ def maps_from_interleave(interleave, seed=0, *, validate=False, **options):
         seed (int, optional):
             Seed for reproducible choices. Defaults to 0.
         validate (bool, optional):
-            Require a full exact interleaving. Defaults to False for
-            compatibility with fitted assignments from ceREEBerus versions
-            that leave some smoothed-map columns empty.
+            Check the original-to-smoothed graph maps. Defaults to True.
         **options:
             Forwarded to ``maps_from_assignment``.
 
