@@ -1,4 +1,4 @@
-"""Recover continuous maps between the original graphs of an interleaving.
+"""Recover continuous maps between the original graphs of an n-interleaving.
 
 Start with ``maps_from_interleave`` after fitting a ceREEBerus ``Interleave``.
 The interleaving maps into smoothed graphs. This module decodes their
@@ -17,14 +17,13 @@ from copy import deepcopy
 from bisect import bisect_left, bisect_right
 from fractions import Fraction
 from numbers import Integral
-
 import networkx as nx
 
 from core.functionaldistortiongraph import FunctionalDistortionGraph
 
 
 # ---------------------------------------------------------------------------
-# Read and validate ceREEBerus interleavings
+# Read and validate n-interleavings
 # ---------------------------------------------------------------------------
 def _edge_id(G, e):
     """ceREEBerus edge (u, v, key) -> our edge id (lower, upper)."""
@@ -38,7 +37,8 @@ def _block_images(block, level, name, *, strict=True):
         entries = block.array[:, index]
         selected = entries == 1 if strict else entries > 0.5
         if selected.sum() != 1 or (strict and not ((entries == 0) | selected).all()):
-            raise ValueError(f"{name}: {obj!r} must have exactly one image at level {level}")
+            raise ValueError(
+                f"{name}: {obj!r} must have exactly one image at level {level}")
         yield obj, block.rows[selected.argmax()]
 
 
@@ -68,7 +68,8 @@ def _read_set_map(matrix, source, target, kind, name):
         rows = target_levels.get(level, ())
         if (len(block.cols) != len(columns) or set(block.cols) != set(columns)
                 or len(block.rows) != len(rows) or set(block.rows) != set(rows)):
-            raise ValueError(f"{name}: incorrect source or target labels at level {level}")
+            raise ValueError(
+                f"{name}: incorrect source or target labels at level {level}")
         images.update(_block_images(block, level, name))
     return images
 
@@ -112,7 +113,8 @@ def _smoothing_components(assignment, graph):
     source, smooth = graph_at("0"), graph_at("n")
     n = assignment.n
     if n < 1:
-        raise ValueError("Map construction requires a positive interleaving parameter.")
+        raise ValueError(
+            "Map construction requires a positive interleaving parameter.")
     original = set(source.nodes)
 
     def slice_components(center):
@@ -126,7 +128,8 @@ def _smoothing_components(assignment, graph):
     for height, labels in labels_by_level.items():
         components = slice_components(height)
         if len(labels) != len(components) or any(not component for component in components):
-            raise ValueError(f"Cannot match smoothing vertices at height {height}.")
+            raise ValueError(
+                f"Cannot match smoothing vertices at height {height}.")
         vertices.update(zip(labels, components))
 
     for height, labels in edges_by_level.items():
@@ -137,18 +140,23 @@ def _smoothing_components(assignment, graph):
             edges_by_endpoints.setdefault(edge[:2], []).append(edge)
         components_by_endpoints = {}
         for component in slice_components(height + 0.5):
-            lower = [v for v in labels_by_level[height] if component <= vertices[v]]
-            upper = [v for v in labels_by_level[height + 1] if component <= vertices[v]]
+            lower = [v for v in labels_by_level[height]
+                     if component <= vertices[v]]
+            upper = [v for v in labels_by_level[height + 1]
+                     if component <= vertices[v]]
             if not component or len(lower) != 1 or len(upper) != 1:
-                raise ValueError(f"Cannot match smoothing edge endpoints at height {height}.")
+                raise ValueError(
+                    f"Cannot match smoothing edge endpoints at height {height}.")
             pair = (lower[0], upper[0])
             components_by_endpoints.setdefault(pair, []).append(component)
         if edges_by_endpoints.keys() != components_by_endpoints.keys():
-            raise ValueError(f"Recovered components do not cover smoothing edges at height {height}.")
+            raise ValueError(
+                f"Recovered components do not cover smoothing edges at height {height}.")
         for pair, keyed_edges in edges_by_endpoints.items():
             components = components_by_endpoints[pair]
             if len(keyed_edges) != len(components):
-                raise ValueError(f"Cannot match parallel smoothing edges between {pair!r}.")
+                raise ValueError(
+                    f"Cannot match parallel smoothing edges between {pair!r}.")
             edges.update(zip(keyed_edges, components))
 
     for kind, components in (("V", vertices), ("E", edges)):
@@ -157,7 +165,8 @@ def _smoothing_components(assignment, graph):
         for obj, image in induced.items():
             members = (obj,) if kind == "V" else obj[:2]
             if not components[image].issuperset(members):
-                raise ValueError(f"Recovered smoothing labels disagree with the induced {kind} map at {obj!r}.")
+                raise ValueError(
+                    f"Recovered smoothing labels disagree with the induced {kind} map at {obj!r}.")
     return {"V": vertices, "E": edges}
 
 
@@ -234,9 +243,11 @@ def _random_shortest_path(rng, T, allowed, a, b):
     if a == b:
         return [a]
     subgraph = T.mapper.to_undirected(as_view=True).subgraph(allowed)
-    dist = nx.single_source_shortest_path_length(subgraph, b) if b in subgraph else {}
+    dist = nx.single_source_shortest_path_length(
+        subgraph, b) if b in subgraph else {}
     if a not in dist:
-        raise ValueError(f"no path from {a!r} to {b!r} inside the given set; is the set connected?")
+        raise ValueError(
+            f"no path from {a!r} to {b!r} inside the given set; is the set connected?")
     path = [a]
     while path[-1] != b:
         x = path[-1]
@@ -268,8 +279,10 @@ def _min_span_route(target, lower_set, upper_set, start, handoff, end, cache):
         lower_band = {v for v in lower_set if lo <= heights[v] <= hi}
         upper_band = {v for v in upper_set if lo <= heights[v] <= hi}
         try:
-            lower = _random_shortest_path(None, target, lower_band, start, handoff)
-            upper = _random_shortest_path(None, target, upper_band, handoff, end)
+            lower = _random_shortest_path(
+                None, target, lower_band, start, handoff)
+            upper = _random_shortest_path(
+                None, target, upper_band, handoff, end)
         except ValueError:
             continue
         route = lower + upper[1:]
@@ -277,7 +290,8 @@ def _min_span_route(target, lower_set, upper_set, start, handoff, end, cache):
             best_route, best_width = route, width
 
     if best_route is None:
-        raise ValueError(f"no route from {start!r} through {handoff!r} to {end!r} inside the given sets")
+        raise ValueError(
+            f"no route from {start!r} through {handoff!r} to {end!r} inside the given sets")
     cache[key] = tuple(best_route)
     return best_route
 
@@ -286,7 +300,8 @@ def _edge_route(target, endpoint_sets, edge, start, handoff, end, rng, paths, ca
     """Join two paths at a vertex shared by the endpoint components."""
     u, v = edge
     if handoff not in endpoint_sets[u] or handoff not in endpoint_sets[v]:
-        raise ValueError(f"edge {edge!r}: handoff vertex {handoff!r} must belong to both endpoint sets")
+        raise ValueError(
+            f"edge {edge!r}: handoff vertex {handoff!r} must belong to both endpoint sets")
     lower_set, upper_set = endpoint_sets[u], endpoint_sets[v]
     if paths == "min_span":
         return _min_span_route(target, lower_set, upper_set, start, handoff, end, cache)
@@ -302,7 +317,8 @@ def _route_cost(target, route):
 
 
 ETA_DECIMALS = 3
-ETA = Fraction(1, 10**ETA_DECIMALS)   # Perturbation used to separate route vertices that get the same time
+# Perturbation used to separate route vertices that get the same time
+ETA = Fraction(1, 10**ETA_DECIMALS)
 
 
 def frechet_times(t, heights):
@@ -345,7 +361,8 @@ def frechet_times(t, heights):
     for x in h[1:]:                  # largest h_i - h_j over i < j, in one pass
         drop = max(drop, top - x)
         top = max(top, x)
-    outside = max(max(t - x, x - (t + 1)) for x in h)          # how far a vertex lies outside the band
+    outside = max(max(t - x, x - (t + 1))
+                  for x in h)          # how far a vertex lies outside the band
     d = max(abs(h[0] - t), abs(h[k] - (t + 1)), drop / 2, outside, Fraction(0))
     if k <= 1:
         return [Fraction(0)] + ([Fraction(1)] if k == 1 else []), d, False
@@ -359,12 +376,14 @@ def frechet_times(t, heights):
         # The previous feasible time already bounds all earlier lower limits.
         low = max(times[-1], h[i] - t - d)
         if low > upper[i]:
-            raise ValueError(f"no timing within {d} for route heights {h} on edge [{t}, {t + 1}]")
+            raise ValueError(
+                f"no timing within {d} for route heights {h} on edge [{t}, {t + 1}]")
         times.append(min(max(h[i] - t, low), upper[i]))
     times.append(Fraction(1))
     spread = any(right <= left for left, right in zip(times, times[1:]))
     if spread:
-        times = [(1 - ETA) * time + ETA * Fraction(i, k) for i, time in enumerate(times)]
+        times = [(1 - ETA) * time + ETA * Fraction(i, k)
+                 for i, time in enumerate(times)]
     return times, d, spread
 
 
@@ -416,7 +435,8 @@ class _MapChooser:
     def best_w(self, e, a, b):
         scored = []
         for w in self.wcand[e]:
-            route = _edge_route(self.target, self.set_v, e, a, w, b, None, self.paths, self.cache)
+            route = _edge_route(self.target, self.set_v, e,
+                                a, w, b, None, self.paths, self.cache)
             scored.append((_route_cost(self.target, route), repr(w), w))
         cost, _, vertex = min(scored, key=lambda item: item[:2])
         return cost, vertex
@@ -436,7 +456,8 @@ class _MapChooser:
         for _ in range(sweeps):
             changed = False
             for v in self.source.f:
-                scored = [(self.vertex_key(v, c, extra), c) for c in self.near[v]]
+                scored = [(self.vertex_key(v, c, extra), c)
+                          for c in self.near[v]]
                 best = min(k for k, _ in scored)
                 ties = [c for k, c in scored if k == best]
                 if self.img[v] not in ties:
@@ -464,7 +485,8 @@ def _joint_choices(F, G, phi_v, phi_e, psi_v, psi_e, rng, paths):
 
     def roundtrip_cost(forward, reverse):
         def cost(vertex, image):
-            errors = [dist(forward.source, ("v", vertex), ("v", reverse.img[image]))]
+            errors = [dist(forward.source, ("v", vertex),
+                           ("v", reverse.img[image]))]
             errors.extend(dist(forward.target, ("v", other), ("v", image))
                           for other, preimage in reverse.img.items() if preimage == vertex)
             return max(errors)
@@ -509,7 +531,8 @@ def build_map(source, target, set_v, set_e, rng, points="close", paths="min_span
     """
     _check_construction_options(points, paths)
     cache = {}
-    half = Fraction(1, 2)   # only used to pick w_e: nearest to the middle height of the edge
+    # only used to pick w_e: nearest to the middle height of the edge
+    half = Fraction(1, 2)
     if chosen is not None:
         img, w_of = chosen
     elif points == "close":
@@ -517,7 +540,8 @@ def build_map(source, target, set_v, set_e, rng, points="close", paths="min_span
         ch.descend()
         img, w_of = ch.img, ch.w_choice()
     else:
-        img = {v: _pick_nearest(rng, set_v[v], target, source.f[v]) for v in source.f}
+        img = {v: _pick_nearest(
+            rng, set_v[v], target, source.f[v]) for v in source.f}
         w_of = None
 
     routes, reparameterizations, info = {}, {}, {}
@@ -530,17 +554,21 @@ def build_map(source, target, set_v, set_e, rng, points="close", paths="min_span
             w = w_of[e]
         else:
             w = _pick_nearest(rng, allowed, target, source.f[u] + half)
-        route = _edge_route(target, set_v, e, img[u], w, img[v], rng, paths, cache)
+        route = _edge_route(
+            target, set_v, e, img[u], w, img[v], rng, paths, cache)
         t = source.f[u]
         times, d_e, spread = frechet_times(t, [target.f[x] for x in route])
         routes[e] = [("v", x) for x in route[1:-1]]
         reparameterizations[e] = times[1:-1]
         lower_ok, upper_ok = _handoff(route, times, set_v[u], set_v[v])
-        at = list(zip(times, route)) if len(route) > 1 else [(Fraction(0), route[0]), (Fraction(1), route[0])]
-        err = max(abs(t + s - target.f[x]) for s, x in at)   # height error at the route vertices
+        at = list(zip(times, route)) if len(route) > 1 else [
+            (Fraction(0), route[0]), (Fraction(1), route[0])]
+        # height error at the route vertices
+        err = max(abs(t + s - target.f[x]) for s, x in at)
         info[e] = {"route": route, "times": times, "w": w, "d_e": d_e, "spread": spread,
                    "realized_error": err, "lower_in_set": lower_ok, "upper_in_set": upper_ok}
-    mapping = source.map_to(target, {x: ("v", y) for x, y in img.items()}, routes, reparameterizations)
+    mapping = source.map_to(
+        target, {x: ("v", y) for x, y in img.items()}, routes, reparameterizations)
     mapping["route_info"] = info
     return mapping
 
@@ -556,7 +584,8 @@ def _isomorphism_map(source, target, set_v, set_e):
     img = {}
     for v in source.f:
         if len(set_v[v]) != 1:
-            raise ValueError(f"n = 0: vertex {v!r} is sent to {len(set_v[v])} vertices, expected 1")
+            raise ValueError(
+                f"n = 0: vertex {v!r} is sent to {len(set_v[v])} vertices, expected 1")
         (y,) = set_v[v]
         if target.f[y] != source.f[v]:
             raise ValueError(f"n = 0: vertex {v!r} (height {source.f[v]}) is sent to "
@@ -570,7 +599,8 @@ def _isomorphism_map(source, target, set_v, set_e):
     for e in source.edges():
         u, v = e
         if not target.has_edge(img[u], img[v]) or set_e[e] != frozenset((img[u], img[v])):
-            raise ValueError(f"n = 0: edge {e!r} is not sent to the edge between the images of its ends")
+            raise ValueError(
+                f"n = 0: edge {e!r} is not sent to the edge between the images of its ends")
         info[e] = {"route": [img[u], img[v]], "times": [Fraction(0), Fraction(1)], "w": None,
                    "d_e": Fraction(0), "spread": False, "realized_error": Fraction(0),
                    "lower_in_set": True, "upper_in_set": True}
@@ -607,7 +637,8 @@ def maps_from_explicit_interleaving(assignment, phi, psi, *, seed=0, points="clo
             raise ValueError(f"{direction}: expected key '0' and optionally 'n'")
         for level, maps in supplied.items():
             if set(maps) != {"V", "E"}:
-                raise ValueError(f"{direction}[{level}]: expected keys 'V' and 'E'")
+                raise ValueError(
+                    f"{direction}[{level}]: expected keys 'V' and 'E'")
             for kind, mapping in maps.items():
                 name = f"{direction}[{level}][{kind}]"
                 matrix = candidate.get_interleaving_map(direction, level, kind)
@@ -619,10 +650,12 @@ def maps_from_explicit_interleaving(assignment, phi, psi, *, seed=0, points="clo
                     columns.update(block.cols)
                     for index, obj in enumerate(block.cols):
                         if obj not in mapping or mapping[obj] not in rows:
-                            raise ValueError(f"{name}: {obj!r} needs an image at level {height}")
+                            raise ValueError(
+                                f"{name}: {obj!r} needs an image at level {height}")
                         block.array[rows[mapping[obj]], index] = 1
                 if extra := mapping.keys() - columns:
-                    raise ValueError(f"{name}: unknown source objects {extra!r}")
+                    raise ValueError(
+                        f"{name}: unknown source objects {extra!r}")
     return maps_from_assignment(candidate, seed=seed, points=points, paths=paths)
 
 
@@ -670,10 +703,14 @@ def maps_from_assignment(assignment, seed=0, points="close", paths="min_span", *
         rng = random.Random(seed)
         choices = (None, None)
         if points == "joint":
-            choosers = _joint_choices(F, G, phi_v, phi_e, psi_v, psi_e, rng, paths)
-            choices = [(chooser.img, chooser.w_choice()) for chooser in choosers]
-        Phi = build_map(F, G, phi_v, phi_e, rng, points, paths, chosen=choices[0])
-        Psi = build_map(G, F, psi_v, psi_e, rng, points, paths, chosen=choices[1])
+            choosers = _joint_choices(
+                F, G, phi_v, phi_e, psi_v, psi_e, rng, paths)
+            choices = [(chooser.img, chooser.w_choice())
+                       for chooser in choosers]
+        Phi = build_map(F, G, phi_v, phi_e, rng, points,
+                        paths, chosen=choices[0])
+        Psi = build_map(G, F, psi_v, psi_e, rng, points,
+                        paths, chosen=choices[1])
     Phi._draw_direction = "phi"
     Psi._draw_direction = "psi"
     return {"F": F, "G": G, "Phi": Phi, "Psi": Psi, "n": assignment.n, "seed": seed,
