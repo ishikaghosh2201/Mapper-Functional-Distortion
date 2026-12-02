@@ -1,5 +1,4 @@
-"""Tests for the Frechet reparameterization in fd_map_build.py.  Run:  python -m pytest -q tests/test_map_recovery.py"""
-import sys
+"""Tests for interleaving recovery, route selection and Fréchet reparameterization."""
 from fractions import Fraction as Fr
 
 import pytest
@@ -26,11 +25,11 @@ def test_frechet_ties_and_routes_leaving_the_height_band():
     assert frechet_times(10, [10, 11, 12, 11, 12, 11])[1] == 1
 
 def test_torus_to_line():
-    """F = torus(0,1,4,5), G = line(0,5) (n = 1): height errors 0 and 0, D = FD = 3/4; breakpoints only 1/2."""
+    """F = torus(0,1,4,5), G = line(0,5) (n = 1): height errors 0 and 0, D = FD = 3/4."""
     pytest.importorskip("cereeberus")
     from cereeberus import Interleave
     from cereeberus.data import ex_mappergraphs as exm, ex_reebgraphs as exr
-    from core.distortion import D_breakpoints_only, functional_distortion
+    from core.distortion import functional_distortion
     from core.fd_map_build import failing_handoffs, maps_from_interleave
 
     I = Interleave(exm.torus(0, 1, 4, 5, delta=0.1), exr.line(0, 5).to_mapper(delta=0.1))
@@ -39,7 +38,6 @@ def test_torus_to_line():
     F, G, Phi, Psi = m["F"], m["G"], m["Phi"], m["Psi"]
     r = functional_distortion(F, G, Phi, Psi)
     assert (r["height_Phi_units"], r["height_Psi_units"], r["D_units"], r["FD_units"]) == (0, 0, Fr(3, 4), Fr(3, 4))
-    assert D_breakpoints_only(F, G, Phi, Psi)[0] == Fr(1, 2)
     assert not failing_handoffs(Phi) and not failing_handoffs(Psi)
 
 
@@ -74,7 +72,7 @@ def test_maps_from_a_zero_interleaving():
     assert not failing_handoffs(Phi) and not failing_handoffs(Psi)
 
 
-def test_explicit_interleaving_without_solver():
+def test_explicit_interleaving():
     from cereeberus.distance.interleave import Assignment
     from core.fd_map_build import maps_from_explicit_interleaving
 
@@ -103,9 +101,7 @@ def test_explicit_interleaving_without_solver():
         maps_from_explicit_interleaving(assignment, phi, psi)
 
 
-def test_explicit_interleaving_rejects_noncommuting_diagrams():
-    from cereeberus.distance.interleave import Assignment
-    from core.fd_map_build import maps_from_explicit_interleaving
+    # Reject noncommuting diagrams even when each individual map is valid.
 
     graph = FunctionalDistortionGraph.from_edges(
         {"u": 0, "a": 1, "b": 1, "v": 2},
@@ -149,6 +145,3 @@ def test_min_span_route_uses_a_shared_window():
     }
     route = _edge_route(target, endpoint_sets, ("u", "v"), "a", "w", "b", None, "min_span", {})
     assert route == ["a", "left", "peak", "right", "w", "right", "peak", "exit", "b"]
-
-if __name__ == "__main__":
-    sys.exit(pytest.main([__file__, "-q"]))

@@ -1,8 +1,9 @@
-"""Tests for functionaldistortiongraph.py and distortion.py.  Run:  python3 -m pytest -q   (the tests themselves need no pytest, so the notebook can call them)"""
-from contextlib import contextmanager
+"""Tests for continuous maps and exact functional distortion."""
 from fractions import Fraction as Fr
 
-from core.distortion import D_breakpoints_only, functional_distortion
+import pytest
+
+from core.distortion import _D, _corners, functional_distortion, graph_distance
 from core.functionaldistortiongraph import E, FunctionalDistortionGraph, V, evaluate_map
 
 
@@ -34,18 +35,62 @@ def _torus_line_example(h=3):
     return F, G, Phi, Psi
 
 
-@contextmanager
-def raises(exc):
-    """Stand-in for pytest.raises, so that these tests (and the notebook) do not need pytest."""
-    try:
-        yield
-    except exc:
-        return
-    raise AssertionError(f"{exc.__name__} was not raised")
+def graph_distance_simple(G, p, q):
+    """
+    d_f(p, q): the smallest length b - a of an interval [a, b] such that p and q are
+    connected inside f^{-1}[a, b].  Reference implementation (union-find per candidate interval).
+    """
+    p, q = G.normalize(p), G.normalize(q)
+    if p == q:
+        return Fr(0)
+    hp, hq = G.height(p), G.height(q)
+    lo, hi = min(hp, hq), max(hp, hq)
+    if G.common_edge(p, q) is not None:
+        return hi - lo
+    levels = sorted(set(G.f.values()))
+    lows = [lo] + [t for t in levels if t < lo]
+    highs = [hi] + [t for t in levels if t > hi]  # ascending
+    best = None
+    for a in lows:
+        for b in highs:
+            if best is not None and b - a >= best:
+                break  # b only grows from here
+            if _connected(G, p, q, a, b):
+                best = b - a
+                break
+    if best is None:
+        raise ValueError(f"{p} and {q} are in different components of the graph")
+    return best
 
 
-# ---- Example 1 -----------------------------------------------------------
-# ---- Example 2 -----------------------------------------------------------
+def _connected(G, p, q, a, b):
+    """Are p and q connected inside f^{-1}[a, b]?"""
+    parent = {}
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(x, y):
+        parent[find(x)] = find(y)
+
+    inside = lambda v: a <= G.f[v] <= b
+    for lo_v, hi_v in G.edges():
+        if inside(lo_v) and inside(hi_v):
+            union(("v", lo_v), ("v", hi_v))
+    for pt in (p, q):
+        if pt[0] == "e":
+            lo_v, hi_v = pt[1]
+            if inside(lo_v):
+                union(pt, ("v", lo_v))
+            if inside(hi_v):
+                union(pt, ("v", hi_v))
+    return find(p) == find(q)
+
+
 def test_square_loop_values():
     F, G, Phi, Psi = _square_loop_example()
     r = functional_distortion(F, G, Phi, Psi)
@@ -53,15 +98,23 @@ def test_square_loop_values():
     assert r["height_Psi_units"] == 0
     assert r["D_units"] == Fr(3, 4)
     assert r["FD_units"] == 1
-    assert D_breakpoints_only(F, G, Phi, Psi)[0] == Fr(1, 2)
+    assert _D(F, G, Phi, Psi, lambda A, B: _corners())[0] == Fr(1, 2)
     # witness of D: the midpoints of va and bw, d_f = 3/2, d_g = 0
     w = r["witness_D"]
     assert (w["d_f"], w["d_g"]) == (Fr(3, 2), 0)
     assert {w["pair"][0][0], w["pair"][1][0]} == {("e", ("v", "a"), Fr(1, 2)), ("e", ("b", "w"), Fr(3, 2))}
+    assert functional_distortion(F, G, Phi, Psi, exact_D=False)["FD_units"] == 1
 
 
-# ---- Piecewise-linear maps ---------------------------------------------------------------
-def test_three_edge_route_breakpoints():
+def test_edge_distance_interpolation():
+    F, _, _, _ = _torus_line_example(h=4)
+    points = [E(e, F.f[e[0]] + Fr(k, 4)) for e in F.edges() for k in range(5)]
+    for p in points:
+        for q in points:
+            assert graph_distance(F, p, q) == graph_distance_simple(F, p, q)
+
+
+def test_piecewise_linear_maps():
     F = FunctionalDistortionGraph.from_edges({"u": 0, "v": 1}, [("u", "v")])
     G = FunctionalDistortionGraph.from_edges({i: i for i in range(4)}, [(0, 1), (1, 2), (2, 3)])
     Phi = F.map_to(G, {"u": 0, "v": 3}, routes={("u", "v"): [1, 2]})
@@ -74,20 +127,16 @@ def test_three_edge_route_breakpoints():
     assert Phi2["segments"][("u", "v")][1][:2] == (Fr(1, 10), Fr(1, 2))
 
 
-def test_check_rejects_bad_maps():
-    F = FunctionalDistortionGraph.from_edges({"u": 0, "v": 1}, [("u", "v")])
-    G = FunctionalDistortionGraph.from_edges({i: i for i in range(4)}, [(0, 1), (1, 2), (2, 3)])
-    with raises(ValueError):                      # 0 and 2 are not on one edge
+    with pytest.raises(ValueError):                      # 0 and 2 are not on one edge
         F.map_to(G, {"u": 0, "v": 3}, routes={("u", "v"): [2]})
-    with raises(ValueError):                      # reparameterization not increasing
+    with pytest.raises(ValueError):                      # reparameterization not increasing
         F.map_to(G, {"u": 0, "v": 3}, routes={("u", "v"): [1, 2]},
                           reparameterizations={("u", "v"): [Fr(1, 2), Fr(1, 3)]})
-    with raises(TypeError):
+    with pytest.raises(TypeError):
         F.map_to(G, {"u": 0, "v": 3}, routes={("u", "v"): [1, 2]},
                           reparameterizations={("u", "v"): [0.3, 0.6]})
 
 
-# ---- round-trip errors and pruning ----------------------------------------
 def test_pruning_preserves_distortion():
     graphs_and_maps = _torus_line_example(h=3)
     pruned = functional_distortion(*graphs_and_maps, decimals=None)
@@ -97,7 +146,7 @@ def test_pruning_preserves_distortion():
     assert pruned["pairs_visited"] < exhaustive["pairs_visited"]
 
 
-def test_functional_distortion_rounding():
+def test_constant_and_single_vertex_maps():
     graph = FunctionalDistortionGraph.from_edges({"a": 0, "b": 1}, [("a", "b")])
     image = E(("a", "b"), Fr(2, 3))
     collapse = graph.map_to(graph, {"a": image, "b": image})
@@ -108,7 +157,6 @@ def test_functional_distortion_rounding():
     assert functional_distortion(*args, decimals=None)["FD_units"] == Fr(2, 3)
 
 
-def test_distortion_with_single_vertex_graphs():
     F = FunctionalDistortionGraph.from_edges({"u": 2}, [])
     G = FunctionalDistortionGraph.from_edges({"v": 3}, [])
     phi = F.map_to(G, {"u": "v"})
@@ -132,8 +180,3 @@ def test_distortion_with_single_vertex_graphs():
         assert result["D_units"] == Fr(1, 2)
         assert result["FD_units"] == 1
         assert result["witness_D"]["d_g"] == 1
-
-if __name__ == "__main__":
-    import sys
-    import pytest
-    sys.exit(pytest.main([__file__, "-q"]))
