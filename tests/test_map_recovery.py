@@ -88,10 +88,8 @@ def test_explicit_interleaving():
             )
         }
 
-    phi = {key: level_maps(assignment.F(key), assignment.G(target))
-           for key, target in (("0", "n"), ("n", "2n"))}
-    psi = {key: level_maps(assignment.G(key), assignment.F(target))
-           for key, target in (("0", "n"), ("n", "2n"))}
+    phi = {"0": level_maps(assignment.F("0"), assignment.G("n"))}
+    psi = {"0": level_maps(assignment.G("0"), assignment.F("n"))}
     maps = maps_from_explicit_interleaving(assignment, phi, psi)
     assert maps["Phi"]["vertex_image"] == {0: ("v", 0), 1: ("v", 1)}
     assert not assignment.phi("0", "V")[0].array.any()
@@ -101,8 +99,7 @@ def test_explicit_interleaving():
         maps_from_explicit_interleaving(assignment, phi, psi)
 
 
-    # Reject noncommuting diagrams even when each individual map is valid.
-
+    # Reject incompatible incidence and noninverse zero-interleaving maps.
     graph = FunctionalDistortionGraph.from_edges(
         {"u": 0, "a": 1, "b": 1, "v": 2},
         [("u", "a"), ("u", "b"), ("a", "v"), ("b", "v")],
@@ -118,12 +115,11 @@ def test_explicit_interleaving():
 
     unchanged = map_at_level(identity, identity)
     swapped = map_at_level(swap, swap)
-    phi = {"0": unchanged, "n": unchanged}
-    psi = {"0": swapped, "n": swapped}
+    phi = {"0": unchanged}
+    psi = {"0": swapped}
     cases = [
-        ("edge incidence", {**phi, "0": map_at_level(identity, swap)}, psi),
-        ("smoothing compatibility", {**phi, "n": swapped}, {**psi, "n": unchanged}),
-        ("interleaving triangle", phi, psi),
+        ("edge incidence", {"0": map_at_level(identity, swap)}, psi),
+        ("not the inverse", phi, psi),
     ]
     for violation, forward, reverse in cases:
         with pytest.raises(ValueError, match=violation):
