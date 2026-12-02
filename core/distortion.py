@@ -20,66 +20,9 @@ from core.functionaldistortiongraph import evaluate_map
 # ---------------------------------------------------------------------------
 # d_f between two points of one graph
 # ---------------------------------------------------------------------------
-def graph_distance_simple(G, p, q):
-    """
-    d_f(p, q): the smallest length b - a of an interval [a, b] such that p and q are
-    connected inside f^{-1}[a, b].  Simple version (union-find per candidate interval);
-    kept as a cross-check of the fast version graph_distance().
-    """
-    p, q = G.normalize(p), G.normalize(q)
-    if p == q:
-        return Fraction(0)
-    hp, hq = G.height(p), G.height(q)
-    lo, hi = min(hp, hq), max(hp, hq)
-    if G.common_edge(p, q) is not None:
-        return hi - lo
-    levels = sorted(set(G.f.values()))
-    lows = [lo] + [t for t in levels if t < lo]
-    highs = [hi] + [t for t in levels if t > hi]  # ascending
-    best = None
-    for a in lows:
-        for b in highs:
-            if best is not None and b - a >= best:
-                break  # b only grows from here
-            if _connected(G, p, q, a, b):
-                best = b - a
-                break
-    if best is None:
-        raise ValueError(f"{p} and {q} are in different components of the graph")
-    return best
-
-
-def _connected(G, p, q, a, b):
-    """Are p and q connected inside f^{-1}[a, b]?"""
-    parent = {}
-
-    def find(x):
-        parent.setdefault(x, x)
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
-
-    def union(x, y):
-        parent[find(x)] = find(y)
-
-    inside = lambda v: a <= G.f[v] <= b
-    for lo_v, hi_v in G.edges():
-        if inside(lo_v) and inside(hi_v):
-            union(("v", lo_v), ("v", hi_v))
-    for pt in (p, q):
-        if pt[0] == "e":
-            lo_v, hi_v = pt[1]
-            if inside(lo_v):
-                union(pt, ("v", lo_v))
-            if inside(hi_v):
-                union(pt, ("v", hi_v))
-    return find(p) == find(q)
-
-
 class DistanceTable:
     """
-    Precomputed connectivity table of a graph, so that d_f of two points costs O(H).
+    Connectivity tables for computing the samples used in edge-pair interpolation.
 
     T[a][{x, y}] = the smallest level b such that vertices x, y (both of height >= a) are
     connected using only vertices of height in [a, b].  Built by one upward sweep with
@@ -136,27 +79,25 @@ class DistanceTable:
             return Fraction(0)
         hp, hq = G.height(p), G.height(q)
         lo, hi = min(hp, hq), max(hp, hq)
-        if G.common_edge(p, q) is not None:
+        if p[0] == q[0] == "e" and p[1] == q[1]:
             return hi - lo
         ends = lambda r: [r[1]] if r[0] == "v" else list(r[1])
         # the vertices each point attaches to, with their (integer) heights
         pairs = [(x, y, G.f[x], G.f[y]) for x in ends(p) for y in ends(q)]
         # lower ends a: lo itself, then every level below lo, highest first
         k = bisect_left(self.levels, lo)
-        lows = chain([lo], reversed(self.levels[:k]))
+        lows = chain([lo], (self.levels[i] for i in range(k - 1, -1, -1)))
         best = None
         for a in lows:
             if best is not None and hi - a >= best:
                 break  # every candidate from here on costs at least hi - a
-            table = None
+            table = self.T[self.levels[k] if a == lo else a]
             for x, y, fx, fy in pairs:
                 if a > fx or a > fy:
                     continue
                 if x == y:
                     tb = fx
                 else:
-                    if table is None:
-                        table = self.T[self.levels[bisect_left(self.levels, math.ceil(a))]]
                     tb = table.get(self._key(x, y))
                     if tb is None:
                         continue
@@ -171,11 +112,66 @@ class DistanceTable:
         return best
 
 
+class EdgeDistanceTable:
+    """Exact affine interpolation on edge-height squares.
+
+    Cache four corner distances and, for edges at the same height, the center
+    distance. Each edge pair costs O(H) on first use and O(1) thereafter.
+    """
+
+    def __init__(self, G):
+        self.G = G
+        self.table = DistanceTable(G)
+        self.idx = {e: i for i, e in enumerate(G.edges())}
+        self.incident = {v: next(G.incident_edges(v), None) for v in G.f}
+        self.values = {}
+
+    def _samples(self, e, z):
+        G, dist = self.G, self.table.distance
+        corners = tuple(dist(("v", x), ("v", y)) for y in z for x in e)
+        if G.f[e[0]] == G.f[z[0]]:
+            h = Fraction(G.f[e[0]]) + Fraction(1, 2)
+            corners += (dist(("e", e, h), ("e", z, h)),)
+        return corners
+
+    def distance(self, p, q):
+        """d_f(p, q) for two normalized points, in grid units."""
+        G = self.G
+        if p == q:
+            return Fraction(0)
+        e = p[1] if p[0] == "e" else self.incident[p[1]]
+        z = q[1] if q[0] == "e" else self.incident[q[1]]
+        if e is None or z is None:
+            return self.table.distance(p, q)
+        if e == z:
+            return abs(G.height(p) - G.height(q))
+        if self.idx[e] > self.idx[z]:
+            e, z, p, q = z, e, q, p
+        u, v = G.height(p) - G.f[e[0]], G.height(q) - G.f[z[0]]
+        key = (e, z)
+        if key not in self.values:
+            self.values[key] = self._samples(e, z)
+        samples = self.values[key]
+        a, b, c, d = samples[:4]              # (0,0), (1,0), (0,1), (1,1)
+        if len(samples) == 4:                 # split along u + v = 1
+            if u + v <= 1:
+                return (1 - u - v) * a + u * b + v * c
+            return (u + v - 1) * d + (1 - v) * b + (1 - u) * c
+        m = samples[4]                        # split along both diagonals
+        if u + v <= 1:
+            if u >= v:
+                return (1 - u - v) * a + (u - v) * b + 2 * v * m
+            return (1 - u - v) * a + (v - u) * c + 2 * u * m
+        if u >= v:
+            return (u + v - 1) * d + (u - v) * b + 2 * (1 - u) * m
+        return (u + v - 1) * d + (v - u) * c + 2 * (1 - v) * m
+
+
 def graph_distance(G, p, q):
-    """d_f(p, q) for two points of G (fast: builds the DistanceTable of G once and keeps it)."""
+    """d_f(p, q) for two points of G (exact interpolation with cached edge-pair values)."""
     table = getattr(G, "_distance_table", None)
     if table is None:
-        table = G._distance_table = DistanceTable(G)
+        table = G._distance_table = EdgeDistanceTable(G)
     return table.distance(G.normalize(p), G.normalize(q))
 
 
@@ -355,11 +351,6 @@ def candidate_points(A, B):
     return sorted(pts)
 
 
-def grid_points(m):
-    """(m+1) x (m+1) grid on the unit square (validation only)."""
-    return [(Fraction(i, m), Fraction(j, m)) for i in range(m + 1) for j in range(m + 1)]
-
-
 # ---------------------------------------------------------------------------
 # D
 # ---------------------------------------------------------------------------
@@ -398,34 +389,6 @@ def distortion_D(F, G, Phi, Psi):
     """Exact D(Phi, Psi) (units of delta) and a witness: the square, (sigma, tau), the two
     C-points and the two distances where the maximum is attained."""
     return _D(F, G, Phi, Psi, candidate_points)
-
-
-def D_breakpoints_only(F, G, Phi, Psi):
-    """D from the corners of every square only (vertices and breakpoints). Can be too small."""
-    return _D(F, G, Phi, Psi, lambda A, B: _corners())
-
-
-def D_grid(F, G, Phi, Psi, m):
-    """D from an (m+1) x (m+1) grid on every square. For validation only; never above the exact D."""
-    pts = grid_points(m)
-    return _D(F, G, Phi, Psi, lambda A, B: pts)
-
-
-def check_grid_below_exact(F, G, Phi, Psi, m=4, every=1):
-    """Assert, square by square, that the grid maximum does not exceed the exact one.
-    `every=k` checks only every k-th piece in each direction (to keep large examples quick).
-    Returns the number of squares checked."""
-    _check_maps(F, G, Phi, Psi)
-    segs = c_segments(Phi, Psi)
-    pts = grid_points(m)
-    n = 0
-    for i in range(0, len(segs), every):
-        for j in range(i, len(segs), every):
-            exact, _ = _square_max(F, G, segs[i], segs[j], candidate_points(segs[i], segs[j]))
-            grid, w = _square_max(F, G, segs[i], segs[j], pts)
-            assert grid <= exact, f"grid beats exact on square {segs[i]} x {segs[j]}: {grid} > {exact} at {w}"
-            n += 1
-    return n
 
 
 # ---------------------------------------------------------------------------
