@@ -152,6 +152,22 @@ def _draw_collapse(ax, position, color, lane, angle):
                                         pad=0, zorder=3))
 
 
+def _pad_right_for_labels(ax, graph, pos, images, fontsize=7):
+    """Extend the right x-limit so text placed right of each point fits."""
+    left, right = ax.get_xlim()
+    # Axes width in points; constrained layout may shrink it a little later.
+    axes_width = 0.9 * ax.bbox.width * 72 / ax.figure.dpi
+    needed = right
+    for point, labels in images.items():
+        text = "← " + ", ".join(labels)
+        # 11 pt offset, ~0.6 em per character, plus a little breathing room.
+        frac = min(0.5, (11 + 0.6 * fontsize * len(text) + 6) / axes_width)
+        x = _point_position(graph, pos, point)[0]
+        # Smallest right limit with x + frac * (right - left) <= right.
+        needed = max(needed, (x - frac * left) / (1 - frac))
+    ax.set_xlim(left, needed)
+
+
 def _draw_tracks(axes, mapping, source_pos, target_pos, styles, show_breakpoints, show_frechet_param, vertex_label):
     source_ax, target_ax = axes
     target = mapping["target"]
@@ -188,13 +204,18 @@ def _draw_tracks(axes, mapping, source_pos, target_pos, styles, show_breakpoints
     # Otherwise a vertical graph autoscales to the offsets themselves.
     left, right = target_ax.get_xlim()
     target_ax.set_xlim(left, right)
-    span = right - left
+    to_screen = target_ax.transData
     for lanes in tracks.values():
-        gap = span * min(0.012, 0.08 / max(1, len(lanes) - 1))
+        # Separate parallel lanes perpendicular to the edge on screen, so
+        # tracks on diagonal edges do not hide each other.
+        gap = target_ax.figure.dpi / 72 * min(3.0, 9.0 / max(1, len(lanes) - 1))
         for i, (p0, p1, color) in enumerate(lanes):
             start = _point_position(target, target_pos, p0)
             end = _point_position(target, target_pos, p1)
-            offset = np.array([(i - (len(lanes) - 1) / 2) * gap, 0])
+            direction = to_screen.transform(end) - to_screen.transform(start)
+            normal = np.array([-direction[1], direction[0]]) / np.linalg.norm(direction)
+            shifted = to_screen.transform(start) + (i - (len(lanes) - 1) / 2) * gap * normal
+            offset = to_screen.inverted().transform(shifted) - start
             step = 0.15 * (end - start)
             xy = np.vstack((start, start + step + offset, end - step + offset, end))
             target_ax.plot(*xy.T, color=color, linewidth=2.6, zorder=3,
@@ -330,14 +351,17 @@ def draw_fd_metromaps(F, G, Phi, Psi, *, posF=None, posG=None, direction="both",
         norm = Normalize(min(heights), max(heights)) if heights and level_set_colors else None
         _draw_graph(row_axes[0], source, source_pos, norm, vertex_label)
         _draw_graph(row_axes[1], target, target_pos, norm, vertex_label)
+        images = defaultdict(list)
+        if show_vertmaps:
+            for vertex, point in mapping["vertex_image"].items():
+                images[point].append(vertex_label(vertex))
+            # Widen the target panel so the "← ..." labels stay inside the box.
+            _pad_right_for_labels(row_axes[1], target, target_pos, images)
         loops = _draw_tracks(row_axes, mapping, source_pos, target_pos, styles,
                              show_breakpoints, show_frechet_param, vertex_label)
         if loops:
             collapsed_loops.append((row_axes[1], loops))
         if show_vertmaps:
-            images = defaultdict(list)
-            for vertex, point in mapping["vertex_image"].items():
-                images[point].append(vertex_label(vertex))
             for point, labels in images.items():
                 row_axes[1].annotate("← " + ", ".join(labels), _point_position(target, target_pos, point),
                                      xytext=(11, 0), textcoords="offset points", va="center", fontsize=7, zorder=8)
